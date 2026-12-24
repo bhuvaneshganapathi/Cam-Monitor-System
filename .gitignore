@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Environment & local secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.crt
+*.p12
+
+# Build & test outputs
+dist/
+build/
+coverage/
+.pytest_cache/
+.vitest/
+*.tsbuildinfo
+
+# Logs & runtime artifacts
+logs/
+*.log
+*.pid
+.demo-pids.json
+
+# AI model weights & raw media (never commit raw video or large weights)
+ai-engine/models/*.pt
+ai-engine/models/*.onnx
+*.mp4
+*.avi
+*.mkv
+
+# Database dumps (keep Prisma migrations and setup SQL tracked)
+*.dump
+*.sql
+!backend/prisma/migrations/**/*.sql
+!infrastructure/scripts/*.sql
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

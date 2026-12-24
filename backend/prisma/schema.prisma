@@ -1,0 +1,642 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum EntityStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum RoleName {
+  SUPER_ADMIN
+  FACTORY_ADMIN
+  SUPERVISOR
+  SYSTEM_OPERATOR
+  WORKER
+}
+
+enum AttendanceStatus {
+  CHECKED_IN
+  CHECKED_OUT
+  ABSENT
+  EXCUSED
+}
+
+enum CameraSourceType {
+  WEBCAM
+  RTSP
+}
+
+enum CameraStatus {
+  ONLINE
+  OFFLINE
+  DEGRADED
+  DISABLED
+}
+
+enum TrackingSessionStatus {
+  ACTIVE
+  ENDED
+  ERROR
+}
+
+enum IdentityStatus {
+  VERIFIED
+  UNVERIFIED
+  AMBIGUOUS
+}
+
+enum ActivityEventType {
+  ASSEMBLY
+  MACHINE_OPERATION
+  QUALITY_INSPECTION
+  MATERIAL_HANDLING
+  WALKING
+  STATIONARY_WORK
+  POSSIBLE_INACTIVITY
+  UNKNOWN
+  REVIEW_REQUIRED
+}
+
+enum TimerState {
+  NOT_STARTED
+  ACTIVE
+  IDLE_PENDING
+  PAUSED_INACTIVE
+  ON_BREAK
+  REVIEW_REQUIRED
+  COMPLETED
+}
+
+enum IntervalType {
+  ACTIVE
+  BREAK
+  PAUSED_INACTIVE
+}
+
+enum TimerEventType {
+  SESSION_STARTED
+  WORK_STARTED
+  IDLE_WARNING_RAISED
+  INACTIVITY_PAUSED
+  WORK_RESUMED
+  BREAK_STARTED
+  BREAK_ENDED
+  SESSION_COMPLETED
+  STATIONARY_CONFIRMED
+  MANUAL_OVERRIDE
+  MANUAL_CORRECTION
+  REVIEW_FLAGGED
+}
+
+enum InactivityStatus {
+  CANDIDATE
+  WARNING
+  VALIDATED_PAUSE
+  CONFIRMED_STATIONARY
+  DISMISSED
+  DISPUTED
+}
+
+enum AlertType {
+  POSSIBLE_INACTIVITY
+  TIMER_PAUSED
+  TIMER_RESUMED
+  IDENTITY_UNCERTAIN
+  CAMERA_OFFLINE
+  AI_SERVICE_OFFLINE
+  SYSTEM_FAULT
+  DISPUTE_SUBMITTED
+}
+
+enum AlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+  DISMISSED
+}
+
+enum OutboxStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model Factory {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String
+  code      String       @unique
+  address   String?
+  timezone  String       @default("UTC")
+  status    EntityStatus @default(ACTIVE)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  departments      Department[]
+  workers          Worker[]
+  shifts           Shift[]
+  activityPolicies ActivityPolicy[]
+  cameras          Camera[]
+  userRoles        UserRole[]
+  workSessions     WorkSession[]
+  activityEvents   ActivityEvent[]
+  inactivityEvents InactivityEvent[]
+  alerts           Alert[]
+  auditLogs        AuditLog[]
+
+  @@map("factories")
+}
+
+model Department {
+  id        String       @id @default(uuid()) @db.Uuid
+  factoryId String       @map("factory_id") @db.Uuid
+  name      String
+  code      String
+  status    EntityStatus @default(ACTIVE)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  factory      Factory       @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  workstations Workstation[]
+  workers      Worker[]
+  userRoles    UserRole[]
+  alerts       Alert[]
+
+  @@unique([factoryId, code])
+  @@index([factoryId])
+  @@map("departments")
+}
+
+model Workstation {
+  id           String       @id @default(uuid()) @db.Uuid
+  departmentId String       @map("department_id") @db.Uuid
+  name         String
+  code         String
+  zoneConfig   Json?        @map("zone_config")
+  status       EntityStatus @default(ACTIVE)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  department  Department   @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  workers     Worker[]
+  cameraZones CameraZone[]
+
+  @@unique([departmentId, code])
+  @@index([departmentId])
+  @@map("workstations")
+}
+
+model User {
+  id                 String       @id @default(uuid()) @db.Uuid
+  email              String       @unique
+  fullName           String       @map("full_name")
+  passwordHash       String       @map("password_hash")
+  status             EntityStatus @default(ACTIVE)
+  mfaEnabled         Boolean      @default(false) @map("mfa_enabled")
+  mfaSecretRef       String?      @map("mfa_secret_ref")
+  mustChangePassword Boolean      @default(false) @map("must_change_password")
+  lastLoginAt        DateTime?    @map("last_login_at") @db.Timestamptz(6)
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userRoles           UserRole[]
+  refreshTokens       RefreshToken[]
+  workerProfile       Worker?
+  verifiedAssignments WorkerCameraAssignment[]
+  timerEvents         TimerEvent[]
+  acknowledgedAlerts  Alert[]                  @relation("AlertAcknowledgedBy")
+  resolvedAlerts      Alert[]                  @relation("AlertResolvedBy")
+  auditLogs           AuditLog[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        RoleName @unique
+  description String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique
+  description String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  roleId       String   @map("role_id") @db.Uuid
+  factoryId    String?  @map("factory_id") @db.Uuid
+  departmentId String?  @map("department_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  factory    Factory?    @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([factoryId])
+  @@index([departmentId])
+  @@map("user_roles")
+}
+
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  familyId     String    @map("family_id") @db.Uuid
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model Worker {
+  id            String       @id @default(uuid()) @db.Uuid
+  factoryId     String       @map("factory_id") @db.Uuid
+  departmentId  String       @map("department_id") @db.Uuid
+  workstationId String?      @map("workstation_id") @db.Uuid
+  shiftId       String?      @map("shift_id") @db.Uuid
+  userId        String?      @unique @map("user_id") @db.Uuid
+  employeeCode  String       @map("employee_code")
+  name          String
+  status        EntityStatus @default(ACTIVE)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  factory           Factory                  @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  department        Department               @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  workstation       Workstation?             @relation(fields: [workstationId], references: [id], onDelete: SetNull)
+  shift             Shift?                   @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  user              User?                    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  badges            WorkerBadge[]
+  attendanceRecords AttendanceRecord[]
+  cameraAssignments WorkerCameraAssignment[]
+  activityEvents    ActivityEvent[]
+  workSessions      WorkSession[]
+  inactivityEvents  InactivityEvent[]
+  alerts            Alert[]
+
+  @@unique([factoryId, employeeCode])
+  @@index([factoryId])
+  @@index([departmentId])
+  @@index([status])
+  @@map("workers")
+}
+
+model WorkerBadge {
+  id        String    @id @default(uuid()) @db.Uuid
+  workerId  String    @map("worker_id") @db.Uuid
+  badgeHash String    @unique @map("badge_hash")
+  badgeUid  String    @map("badge_uid")
+  issuedAt  DateTime  @default(now()) @map("issued_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([workerId])
+  @@map("worker_badges")
+}
+
+model ActivityPolicy {
+  id                        String   @id @default(uuid()) @db.Uuid
+  factoryId                 String   @map("factory_id") @db.Uuid
+  name                      String
+  samplingWindowSeconds     Int      @default(3) @map("sampling_window_seconds")
+  stationaryCandidateSec    Int      @default(10) @map("stationary_candidate_sec")
+  warningPeriodSeconds      Int      @default(5) @map("warning_period_seconds")
+  inactivityValidationSec   Int      @default(15) @map("inactivity_validation_sec")
+  resumeValidationSeconds   Int      @default(3) @map("resume_validation_seconds")
+  autoPauseOnValidatedIdle  Boolean  @default(false) @map("auto_pause_on_validated_idle")
+  createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  factory Factory @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+  shifts  Shift[]
+
+  @@unique([factoryId, name])
+  @@map("activity_policies")
+}
+
+model Shift {
+  id        String   @id @default(uuid()) @db.Uuid
+  factoryId String   @map("factory_id") @db.Uuid
+  policyId  String?  @map("policy_id") @db.Uuid
+  name      String
+  startTime String   @map("start_time")
+  endTime   String   @map("end_time")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  factory           Factory            @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  policy            ActivityPolicy?    @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  workers           Worker[]
+  attendanceRecords AttendanceRecord[]
+
+  @@unique([factoryId, name])
+  @@index([factoryId])
+  @@map("shifts")
+}
+
+model AttendanceRecord {
+  id         String           @id @default(uuid()) @db.Uuid
+  workerId   String           @map("worker_id") @db.Uuid
+  shiftId    String           @map("shift_id") @db.Uuid
+  checkInAt  DateTime         @map("check_in_at") @db.Timestamptz(6)
+  checkOutAt DateTime?        @map("check_out_at") @db.Timestamptz(6)
+  status     AttendanceStatus @default(CHECKED_IN)
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  worker       Worker        @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  shift        Shift         @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  workSessions WorkSession[]
+
+  @@index([workerId, checkInAt])
+  @@index([status])
+  @@map("attendance_records")
+}
+
+model Camera {
+  id          String           @id @default(uuid()) @db.Uuid
+  factoryId   String           @map("factory_id") @db.Uuid
+  code        String
+  name        String
+  sourceType  CameraSourceType @map("source_type")
+  deviceIndex Int?             @map("device_index")
+  secretRef   String?          @map("secret_ref")
+  status      CameraStatus     @default(OFFLINE)
+  lastSeenAt  DateTime?        @map("last_seen_at") @db.Timestamptz(6)
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  factory           Factory                  @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  zones             CameraZone[]
+  trackingSessions  TrackingSession[]
+  workerAssignments WorkerCameraAssignment[]
+  activityEvents    ActivityEvent[]
+  alerts            Alert[]
+
+  @@unique([factoryId, code])
+  @@index([factoryId])
+  @@index([status])
+  @@map("cameras")
+}
+
+model CameraZone {
+  id               String             @id @default(uuid()) @db.Uuid
+  cameraId         String             @map("camera_id") @db.Uuid
+  workstationId    String?            @map("workstation_id") @db.Uuid
+  name             String
+  polygonConfig    Json               @map("polygon_config")
+  expectedTaskType ActivityEventType? @map("expected_task_type")
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  camera      Camera       @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+  workstation Workstation? @relation(fields: [workstationId], references: [id], onDelete: SetNull)
+
+  @@index([cameraId])
+  @@map("camera_zones")
+}
+
+model TrackingSession {
+  id           String                @id @default(uuid()) @db.Uuid
+  cameraId     String                @map("camera_id") @db.Uuid
+  startedAt    DateTime              @default(now()) @map("started_at") @db.Timestamptz(6)
+  endedAt      DateTime?             @map("ended_at") @db.Timestamptz(6)
+  modelVersion String                @map("model_version")
+  status       TrackingSessionStatus @default(ACTIVE)
+
+  camera            Camera                   @relation(fields: [cameraId], references: [id], onDelete: Restrict)
+  workerAssignments WorkerCameraAssignment[]
+  activityEvents    ActivityEvent[]
+
+  @@index([cameraId, status])
+  @@map("tracking_sessions")
+}
+
+model WorkerCameraAssignment {
+  id                String         @id @default(uuid()) @db.Uuid
+  workerId          String         @map("worker_id") @db.Uuid
+  cameraId          String         @map("camera_id") @db.Uuid
+  trackingSessionId String         @map("tracking_session_id") @db.Uuid
+  trackId           String         @map("track_id")
+  identityStatus    IdentityStatus @default(VERIFIED) @map("identity_status")
+  validFrom         DateTime       @default(now()) @map("valid_from") @db.Timestamptz(6)
+  validTo           DateTime?      @map("valid_to") @db.Timestamptz(6)
+  verifiedById      String         @map("verified_by_id") @db.Uuid
+
+  worker          Worker          @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  camera          Camera          @relation(fields: [cameraId], references: [id], onDelete: Restrict)
+  trackingSession TrackingSession @relation(fields: [trackingSessionId], references: [id], onDelete: Cascade)
+  verifiedBy      User            @relation(fields: [verifiedById], references: [id], onDelete: Restrict)
+
+  @@index([cameraId, trackingSessionId, trackId])
+  @@index([workerId])
+  @@map("worker_camera_assignments")
+}
+
+model ActivityEvent {
+  id                String            @id @default(uuid()) @db.Uuid
+  factoryId         String            @map("factory_id") @db.Uuid
+  workerId          String?           @map("worker_id") @db.Uuid
+  cameraId          String            @map("camera_id") @db.Uuid
+  trackingSessionId String            @map("tracking_session_id") @db.Uuid
+  trackId           String            @map("track_id")
+  eventId           String            @unique @map("event_id")
+  eventType         ActivityEventType @map("event_type")
+  identityStatus    IdentityStatus    @map("identity_status")
+  confidence        Float
+  observedAt        DateTime          @map("observed_at") @db.Timestamptz(6)
+  modelVersion      String            @map("model_version")
+  evidenceJson      Json?             @map("evidence_json")
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  factory         Factory         @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  worker          Worker?         @relation(fields: [workerId], references: [id], onDelete: SetNull)
+  camera          Camera          @relation(fields: [cameraId], references: [id], onDelete: Restrict)
+  trackingSession TrackingSession @relation(fields: [trackingSessionId], references: [id], onDelete: Cascade)
+
+  @@index([factoryId, observedAt])
+  @@index([workerId, observedAt])
+  @@index([cameraId, trackingSessionId])
+  @@map("activity_events")
+}
+
+model WorkSession {
+  id           String     @id @default(uuid()) @db.Uuid
+  factoryId    String     @map("factory_id") @db.Uuid
+  workerId     String     @map("worker_id") @db.Uuid
+  attendanceId String     @map("attendance_id") @db.Uuid
+  status       TimerState @default(NOT_STARTED)
+  startedAt    DateTime   @default(now()) @map("started_at") @db.Timestamptz(6)
+  endedAt      DateTime?  @map("ended_at") @db.Timestamptz(6)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  factory          Factory           @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  worker           Worker            @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  attendance       AttendanceRecord  @relation(fields: [attendanceId], references: [id], onDelete: Restrict)
+  intervals        WorkInterval[]
+  timerEvents      TimerEvent[]
+  inactivityEvents InactivityEvent[]
+
+  @@index([factoryId, status])
+  @@index([workerId, startedAt])
+  @@map("work_sessions")
+}
+
+model WorkInterval {
+  id            String       @id @default(uuid()) @db.Uuid
+  workSessionId String       @map("work_session_id") @db.Uuid
+  startedAt     DateTime     @map("started_at") @db.Timestamptz(6)
+  endedAt       DateTime?    @map("ended_at") @db.Timestamptz(6)
+  intervalType  IntervalType @map("interval_type")
+  sourceEventId String?      @map("source_event_id") @db.Uuid
+
+  workSession WorkSession @relation(fields: [workSessionId], references: [id], onDelete: Cascade)
+
+  @@index([workSessionId, startedAt])
+  @@map("work_intervals")
+}
+
+model TimerEvent {
+  id             String         @id @default(uuid()) @db.Uuid
+  workSessionId  String         @map("work_session_id") @db.Uuid
+  eventType      TimerEventType @map("event_type")
+  fromState      TimerState     @map("from_state")
+  toState        TimerState     @map("to_state")
+  actorId        String?        @map("actor_id") @db.Uuid
+  reason         String?
+  idempotencyKey String         @unique @map("idempotency_key")
+  occurredAt     DateTime       @default(now()) @map("occurred_at") @db.Timestamptz(6)
+
+  workSession WorkSession @relation(fields: [workSessionId], references: [id], onDelete: Cascade)
+  actor       User?       @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([workSessionId, occurredAt])
+  @@map("timer_events")
+}
+
+model InactivityEvent {
+  id              String           @id @default(uuid()) @db.Uuid
+  factoryId       String           @map("factory_id") @db.Uuid
+  workerId        String           @map("worker_id") @db.Uuid
+  workSessionId   String?          @map("work_session_id") @db.Uuid
+  startAt         DateTime         @map("start_at") @db.Timestamptz(6)
+  validatedAt     DateTime?        @map("validated_at") @db.Timestamptz(6)
+  resolvedAt      DateTime?        @map("resolved_at") @db.Timestamptz(6)
+  status          InactivityStatus @default(CANDIDATE)
+  evidenceSummary Json?            @map("evidence_summary")
+
+  factory     Factory      @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  worker      Worker       @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  workSession WorkSession? @relation(fields: [workSessionId], references: [id], onDelete: SetNull)
+
+  @@index([factoryId, status])
+  @@index([workerId, startAt])
+  @@map("inactivity_events")
+}
+
+model Alert {
+  id               String        @id @default(uuid()) @db.Uuid
+  factoryId        String        @map("factory_id") @db.Uuid
+  departmentId     String?       @map("department_id") @db.Uuid
+  workerId         String?       @map("worker_id") @db.Uuid
+  cameraId         String?       @map("camera_id") @db.Uuid
+  alertType        AlertType     @map("alert_type")
+  severity         AlertSeverity @default(WARNING)
+  status           AlertStatus   @default(OPEN)
+  title            String
+  message          String
+  acknowledgedById String?       @map("acknowledged_by_id") @db.Uuid
+  acknowledgedAt   DateTime?     @map("acknowledged_at") @db.Timestamptz(6)
+  resolvedById     String?       @map("resolved_by_id") @db.Uuid
+  resolvedAt       DateTime?     @map("resolved_at") @db.Timestamptz(6)
+  resolutionReason String?       @map("resolution_reason")
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  factory        Factory     @relation(fields: [factoryId], references: [id], onDelete: Restrict)
+  department     Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  worker         Worker?     @relation(fields: [workerId], references: [id], onDelete: SetNull)
+  camera         Camera?     @relation(fields: [cameraId], references: [id], onDelete: SetNull)
+  acknowledgedBy User?       @relation("AlertAcknowledgedBy", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+  resolvedBy     User?       @relation("AlertResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([factoryId, status, createdAt])
+  @@index([workerId])
+  @@map("alerts")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  factoryId  String?  @map("factory_id") @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  beforeJson Json?    @map("before_json")
+  afterJson  Json?    @map("after_json")
+  ipAddress  String?  @map("ip_address")
+  reason     String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  factory Factory? @relation(fields: [factoryId], references: [id], onDelete: SetNull)
+  actor   User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([factoryId, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+model NotificationOutbox {
+  id          String       @id @default(uuid()) @db.Uuid
+  eventId     String       @unique @map("event_id")
+  destination String
+  payload     Json
+  status      OutboxStatus @default(PENDING)
+  retryCount  Int          @default(0) @map("retry_count")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status, createdAt])
+  @@map("notification_outbox")
+}
