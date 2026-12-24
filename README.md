@@ -15,7 +15,9 @@ AI-assisted workforce activity and work-time monitoring platform (Windows CPU-on
 - `docs/` — Architecture, database, API, AI pipeline, timer logic, security, deployment, testing, and enterprise migration documentation
 
 ## Quick Start (Windows Local Demo)
+See [`docs/SETUP_AND_RUN_GUIDE.md`](docs/SETUP_AND_RUN_GUIDE.md) for full hardware/software requirements, exact dependencies, PostgreSQL setup, and testing commands.
+
 1. Copy `.env.example` to `.env` and populate local secrets and `DATABASE_URL` (local-only credentials).
-2. Ensure PostgreSQL is running and database `workforce_demo` exists with a least-privilege application role.
-3. Use `infrastructure/scripts/start-demo.ps1` and `infrastructure/scripts/stop-demo.ps1` (added in packaging phase) or start each service individually.
+2. Create the `workforce_app` role and `workforce_demo` database in PostgreSQL using `infrastructure/scripts/setup-db.sql`.
+3. Install dependencies in `backend/`, `frontend/`, and `ai-engine/` (see `docs/SETUP_AND_RUN_GUIDE.md`), then run `infrastructure/scripts/start-demo.ps1` (and `stop-demo.ps1` to stop).
 "# Cam-Monitor-System" 
