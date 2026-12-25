@@ -1,13 +1,18 @@
-import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { AlertToaster } from '../components/AlertToaster';
 import { LiveTimerDisplay } from '../components/LiveTimerDisplay';
 import { formatDuration } from '../services/api';
 import { useAuthStore } from '../store/authStore';
+import { useNotificationStore } from '../store/notificationStore';
 
-describe('Frontend routing, role isolation, timers, and reports UI', () => {
+describe('Frontend routing, role isolation, timers, alerts toaster, and reports UI', () => {
   beforeEach(() => {
     useAuthStore.getState().clearSession();
+    useNotificationStore.setState({ toasts: [], seenKeys: {}, soundEnabled: false });
     window.history.pushState({}, '', '/');
   });
 
@@ -50,6 +55,63 @@ describe('Frontend routing, role isolation, timers, and reports UI', () => {
     expect(screen.queryByText('Live Camera')).not.toBeInTheDocument();
     expect(screen.queryByText('Administration')).not.toBeInTheDocument();
     expect(screen.queryByText('Reports')).not.toBeInTheDocument();
+  });
+
+  it('renders live alert pop-ups, deduplicates by key, and supports dismissal', () => {
+    useAuthStore.getState().setSession({
+      user: {
+        userId: 'u-sup',
+        email: 'supervisor@local.demo',
+        fullName: 'Supervisor',
+        roles: ['SUPERVISOR'],
+        permissions: ['alerts:read', 'alerts:review'],
+        factoryIds: ['fac-1'],
+        departmentIds: ['dept-1'],
+        workerId: null,
+        isSuperAdmin: false,
+      },
+      accessToken: 'test-token',
+      refreshToken: 'test-refresh',
+    });
+
+    const { pushToast } = useNotificationStore.getState();
+    pushToast({
+      dedupeKey: 'alert:a1',
+      alertId: 'a1',
+      workerId: 'w1',
+      alertType: 'POSSIBLE_INACTIVITY',
+      severity: 'WARNING',
+      title: 'Possible inactivity: Aarav Sharma',
+      message: 'Low movement observed. Review required.',
+      createdAt: new Date().toISOString(),
+    });
+    // Duplicate key should not add a second toast
+    pushToast({
+      dedupeKey: 'alert:a1',
+      alertId: 'a1',
+      workerId: 'w1',
+      alertType: 'POSSIBLE_INACTIVITY',
+      severity: 'WARNING',
+      title: 'Possible inactivity: Aarav Sharma',
+      message: 'Low movement observed. Review required.',
+      createdAt: new Date().toISOString(),
+    });
+
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AlertToaster />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText('Possible inactivity: Aarav Sharma')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stationary Work' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Acknowledge' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+    expect(screen.queryByText('Possible inactivity: Aarav Sharma')).not.toBeInTheDocument();
   });
 
   it('renders LiveTimerDisplay from closedActiveSeconds and open interval cleanly', () => {

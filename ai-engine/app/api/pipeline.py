@@ -69,6 +69,7 @@ class VisionPipeline:
         source_type: Optional[str] = None,
         video_filename: Optional[str] = None,
         loop_video: bool = True,
+        stationary_candidate_seconds: Optional[int] = None,
     ) -> dict:
         with self._lock:
             if camera_index is not None:
@@ -81,6 +82,8 @@ class VisionPipeline:
                 self.source_type = source_type
             if video_filename is not None:
                 self.video_filename = Path(video_filename).name
+            if stationary_candidate_seconds is not None and stationary_candidate_seconds >= 3:
+                self.classifier.stationary_candidate_seconds = stationary_candidate_seconds
 
             if self._running:
                 return self.status()

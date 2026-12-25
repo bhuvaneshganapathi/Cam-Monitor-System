@@ -24,6 +24,7 @@ export function LiveCameraPage() {
   const [selectedVideo, setSelectedVideo] = useState<string>('');
   const [loopVideo, setLoopVideo] = useState<boolean>(true);
   const [zoneTaskType, setZoneTaskType] = useState<string>('ASSEMBLY');
+  const [idleThresholdSec, setIdleThresholdSec] = useState<number>(10);
   const [verifyWorkerByTrack, setVerifyWorkerByTrack] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -98,6 +99,7 @@ export function LiveCameraPage() {
           cameraIndex: deviceIndex,
           cameraId: activeCamId,
           zoneTaskType: zoneTaskType || null,
+          stationaryCandidateSeconds: idleThresholdSec,
           ...(sourceType === 'video'
             ? { videoFilename: activeVideoFilename, loopVideo }
             : {}),
@@ -333,6 +335,16 @@ export function LiveCameraPage() {
             <option value="MACHINE_OPERATION">Zone: Machine Operation</option>
             <option value="QUALITY_INSPECTION">Zone: Quality Inspection (Stationary)</option>
             <option value="">Zone: General / Uncontextualized</option>
+          </select>
+
+          <select
+            aria-label="Inactivity Candidate Threshold"
+            value={idleThresholdSec}
+            onChange={(e) => setIdleThresholdSec(Number(e.target.value))}
+            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+          >
+            <option value={10}>Idle Alert: 10s (Baseline)</option>
+            <option value={5}>Idle Alert: 5s (Fast Demo)</option>
           </select>
 
           <button

@@ -28,6 +28,7 @@ class StartCameraRequest(BaseModel):
     sourceType: Optional[str] = None
     videoFilename: Optional[str] = None
     loopVideo: bool = True
+    stationaryCandidateSeconds: Optional[int] = None
 
 
 class VerifyLocalTrackRequest(BaseModel):
@@ -187,6 +188,7 @@ def create_app() -> FastAPI:
                 source_type=body.sourceType,
                 video_filename=body.videoFilename,
                 loop_video=body.loopVideo,
+                stationary_candidate_seconds=body.stationaryCandidateSeconds,
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
