@@ -53,7 +53,7 @@ describe('Frontend routing, role isolation, timers, alerts toaster, and reports 
     expect(screen.getByRole('button', { name: 'Download CSV' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Print / Save PDF' })).toBeInTheDocument();
     expect(screen.queryByText('Live Camera')).not.toBeInTheDocument();
-    expect(screen.queryByText('Administration')).not.toBeInTheDocument();
+    expect(screen.queryByText('Settings')).not.toBeInTheDocument();
     expect(screen.queryByText('Reports')).not.toBeInTheDocument();
   });
 

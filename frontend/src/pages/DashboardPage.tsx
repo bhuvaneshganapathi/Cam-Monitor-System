@@ -52,19 +52,33 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Operations Dashboard</h2>
+          <h2 className="text-xl font-bold text-slate-900">Workforce Overview</h2>
           <p className="text-sm text-slate-500">
-            Real-time worker timers, camera/AI infrastructure health, and active alerts
+            Track people live on camera, monitor active work timers, and download daily reports
           </p>
         </div>
-        <Link
-          to="/live-camera"
-          className="rounded-md bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700"
-        >
-          Open Live Camera
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            to="/live-camera"
+            className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-sky-700"
+          >
+            Open Big Camera &amp; Timers
+          </Link>
+          <Link
+            to="/workers"
+            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Employee Registry
+          </Link>
+          <Link
+            to="/reports"
+            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Download Reports
+          </Link>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">

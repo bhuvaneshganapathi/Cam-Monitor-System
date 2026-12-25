@@ -7,6 +7,8 @@ import {
   Camera,
   LayoutDashboard,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   Users,
   Volume2,
@@ -15,7 +17,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useRealtimeSocket } from '../sockets/useRealtimeSocket';
 import { useAuthStore } from '../store/authStore';
@@ -28,8 +30,10 @@ export function Layout() {
   const { user, refreshToken, clearSession } = useAuthStore();
   const { soundEnabled, toggleSound, pushToast } = useNotificationStore();
   const navigate = useNavigate();
+  const location = useLocation();
   const { connected, lastUpdateAt } = useRealtimeSocket();
   const [bellOpen, setBellOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => location.pathname === '/live-camera');
   const initialAlertsLoaded = useRef(false);
 
   const isWorkerOnly =
@@ -58,7 +62,6 @@ export function Layout() {
     refetchInterval: 4000,
   });
 
-  // Polling fallback: pop up newly created OPEN alerts even if WebSocket missed an event
   useEffect(() => {
     if (!canViewAlerts || openAlerts.length === 0) {
       if (canViewAlerts) initialAlertsLoaded.current = true;
@@ -66,7 +69,6 @@ export function Layout() {
     }
     if (!initialAlertsLoaded.current) {
       initialAlertsLoaded.current = true;
-      // Pop up the latest open alert on initial load if any exist, so operator sees active queue immediately
       const latest = openAlerts[0];
       pushToast({
         dedupeKey: `alert:${latest.id}`,
@@ -105,15 +107,15 @@ export function Layout() {
   };
 
   const navItems = [
-    { to: '/', label: 'Operations', icon: LayoutDashboard, show: !isWorkerOnly },
+    { to: '/live-camera', label: 'Live Camera', icon: Camera, show: canManageCameras },
+    { to: '/', label: 'Overview', icon: LayoutDashboard, show: !isWorkerOnly },
     {
       to: user?.workerId ? `/workers/${user.workerId}` : '/',
       label: 'My Work & Timer',
       icon: Activity,
       show: isWorkerOnly,
     },
-    { to: '/live-camera', label: 'Live Camera', icon: Camera, show: canManageCameras },
-    { to: '/workers', label: 'Workers', icon: Users, show: !isWorkerOnly },
+    { to: '/workers', label: 'Employees', icon: Users, show: !isWorkerOnly },
     {
       to: '/alerts',
       label: 'Alerts',
@@ -122,22 +124,41 @@ export function Layout() {
       badge: openAlerts.length,
     },
     { to: '/reports', label: 'Reports', icon: BarChart3, show: canViewReports },
-    { to: '/admin', label: 'Administration', icon: Settings, show: canAdmin },
+    { to: '/admin', label: 'Settings', icon: Settings, show: canAdmin },
   ].filter((item) => item.show);
 
   return (
     <div className="flex min-h-screen bg-slate-100 text-slate-900">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-900 text-slate-100">
-        <div className="border-b border-slate-800 px-5 py-4">
-          <h1 className="text-sm font-semibold tracking-wide text-white">
-            WORKFORCE MONITOR
-          </h1>
-          <p className="mt-0.5 text-xs text-slate-400">
-            Activity &amp; Work-Time Intelligence
-          </p>
+      <aside
+        className={`flex shrink-0 flex-col border-r border-slate-800 bg-slate-900 text-slate-100 transition-all duration-200 ${
+          sidebarCollapsed ? 'w-16' : 'w-56'
+        }`}
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 px-3 py-3.5">
+          {!sidebarCollapsed && (
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-bold tracking-wide text-white">
+                WORKFORCE MONITOR
+              </h1>
+              <p className="truncate text-[11px] text-slate-400">People &amp; Work Timers</p>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={sidebarCollapsed ? 'Expand menu' : 'Collapse menu for wider camera view'}
+            className="mx-auto rounded-md p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3" aria-label="Primary navigation">
+        <nav className="flex-1 space-y-1 p-2" aria-label="Primary navigation">
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
@@ -145,8 +166,11 @@ export function Layout() {
                 key={item.to}
                 to={item.to}
                 end={item.to === '/'}
+                title={item.label}
                 className={({ isActive }) =>
-                  `flex items-center justify-between rounded-md px-3 py-2 text-sm font-medium transition ${
+                  `relative flex items-center ${
+                    sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+                  } rounded-md py-2.5 text-sm font-medium transition ${
                     isActive
                       ? 'bg-sky-600 text-white'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -154,11 +178,17 @@ export function Layout() {
                 }
               >
                 <span className="flex items-center gap-3">
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                  {item.label}
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  {!sidebarCollapsed && <span>{item.label}</span>}
                 </span>
                 {'badge' in item && typeof item.badge === 'number' && item.badge > 0 && (
-                  <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
+                  <span
+                    className={`rounded-full bg-rose-500 text-[10px] font-bold text-white ${
+                      sidebarCollapsed
+                        ? 'absolute top-1 right-1 px-1.5 py-0.2'
+                        : 'px-2 py-0.5'
+                    }`}
+                  >
                     {item.badge}
                   </span>
                 )}
@@ -167,26 +197,36 @@ export function Layout() {
           })}
         </nav>
 
-        <div className="border-t border-slate-800 p-4 text-xs">
-          <div className="font-medium text-slate-200">{user?.fullName}</div>
-          <div className="text-slate-400">{user?.roles.join(', ')}</div>
+        <div className="border-t border-slate-800 p-3 text-xs">
+          {!sidebarCollapsed && (
+            <>
+              <div className="truncate font-medium text-slate-200">{user?.fullName}</div>
+              <div className="truncate text-[11px] text-slate-400">{user?.roles.join(', ')}</div>
+            </>
+          )}
           <button
             type="button"
             onClick={handleLogout}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            title="Sign out"
+            className="mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
           >
-            <LogOut className="h-3.5 w-3.5" />
-            Sign out
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            {!sidebarCollapsed && <span>Sign out</span>}
           </button>
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="relative flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3">
-          <div className="text-xs text-slate-500">
-            Operational Decision Support &bull; Low movement is never treated as proof of inactivity
+        <header className="relative flex items-center justify-between border-b border-slate-200 bg-white px-5 py-2.5">
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <span className="font-semibold text-slate-800">
+              Factory Workforce Activity &amp; Timing
+            </span>
+            <span className="hidden text-slate-400 sm:inline">
+              &bull; Live people tracking, verified timers &amp; supervisor review
+            </span>
           </div>
-          <div className="flex items-center gap-3 text-xs">
+          <div className="flex items-center gap-2.5 text-xs">
             <button
               type="button"
               onClick={toggleSound}
@@ -261,28 +301,27 @@ export function Layout() {
             >
               {connected ? (
                 <>
-                  <Wifi className="h-3.5 w-3.5" /> Live Socket Connected
+                  <Wifi className="h-3.5 w-3.5" /> Live
                 </>
               ) : (
                 <>
-                  <WifiOff className="h-3.5 w-3.5" /> Socket Disconnected (Stale Check)
+                  <WifiOff className="h-3.5 w-3.5" /> Offline
                 </>
               )}
             </span>
-            <span className="text-slate-400">
-              Last sync: {lastUpdateAt ? new Date(lastUpdateAt).toLocaleTimeString() : 'polling'}
+            <span className="hidden text-slate-400 md:inline">
+              {lastUpdateAt ? new Date(lastUpdateAt).toLocaleTimeString() : 'syncing'}
             </span>
           </div>
         </header>
 
         {user?.mustChangePassword && (
-          <div className="border-b border-amber-300 bg-amber-50 px-6 py-2 text-xs text-amber-900">
-            Local demo credentials active: change your password in Administration before shared or
-            production use.
+          <div className="border-b border-amber-300 bg-amber-50 px-5 py-1.5 text-xs text-amber-900">
+            Local demo credentials active — update password in Settings before shared use.
           </div>
         )}
 
-        <main className="flex-1 p-6">
+        <main className="flex-1 p-4 lg:p-5">
           <Outlet />
         </main>
       </div>

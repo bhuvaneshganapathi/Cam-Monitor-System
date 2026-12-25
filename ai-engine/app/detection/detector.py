@@ -118,16 +118,17 @@ def draw_overlays(
             color = (234, 179, 8)  # yellow
 
         cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2)
-        header = f"Temp {det.track_id} | {worker_label} ({det.confidence:.2f})"
-        sub = f"{activity_label}"
+        header = f"{det.track_id} | {worker_label} ({det.confidence:.0%})"
+        sub = f"Activity: {activity_label}"
 
-        cv2.rectangle(canvas, (x1, max(0, y1 - 36)), (min(canvas.shape[1], x1 + 320), y1), color, -1)
+        label_w = min(canvas.shape[1] - x1, max(240, len(header) * 9))
+        cv2.rectangle(canvas, (x1, max(0, y1 - 42)), (x1 + label_w, y1), color, -1)
         cv2.putText(
             canvas,
             header,
-            (x1 + 4, max(12, y1 - 20)),
+            (x1 + 6, max(14, y1 - 24)),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.42,
+            0.48,
             (15, 23, 42),
             1,
             cv2.LINE_AA,
@@ -135,9 +136,9 @@ def draw_overlays(
         cv2.putText(
             canvas,
             sub,
-            (x1 + 4, max(24, y1 - 6)),
+            (x1 + 6, max(28, y1 - 7)),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.4,
+            0.45,
             (15, 23, 42),
             1,
             cv2.LINE_AA,

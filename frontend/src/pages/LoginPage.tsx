@@ -31,6 +31,12 @@ export function LoginPage() {
       });
       if (res.data.user.roles.length === 1 && res.data.user.roles[0] === 'WORKER' && res.data.user.workerId) {
         navigate(`/workers/${res.data.user.workerId}`);
+      } else if (
+        res.data.user.isSuperAdmin ||
+        res.data.user.permissions?.includes('cameras:manage') ||
+        res.data.user.permissions?.includes('tracks:verify')
+      ) {
+        navigate('/live-camera');
       } else {
         navigate('/');
       }

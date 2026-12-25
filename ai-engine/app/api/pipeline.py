@@ -254,7 +254,7 @@ class VisionPipeline:
                 self.identity_store.snapshot(),
                 activity_snapshot,
             )
-            ok, encoded = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+            ok, encoded = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
 
             inference_ms = round((time.monotonic() - t0) * 1000.0, 1)
             elapsed = time.monotonic() - loop_start
