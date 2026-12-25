@@ -16,7 +16,7 @@ import {
   Users,
   Video,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LiveTimerDisplay } from '../components/LiveTimerDisplay';
 import { AI_ENGINE_URL, aiApi, api, formatDuration } from '../services/api';
@@ -54,7 +54,7 @@ function getFriendlyTimerStatus(state: TimerState): {
       };
     case 'PAUSED_INACTIVE':
       return {
-        label: 'Paused (Idle)',
+        label: 'Auto-Paused (Idle/Away)',
         pillClass: 'bg-rose-100 text-rose-800 border-rose-300',
         cardClass: 'border-rose-200 border-l-4 border-l-rose-500 bg-rose-50/40',
       };
@@ -122,44 +122,6 @@ function workerPriority(state: TimerState): number {
   }
 }
 
-function TotalTeamWorkTimer({ workers }: { workers: WorkerRecord[] }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const anyActive = workers.some(
-    (w) =>
-      w.activeTimer?.status === 'ACTIVE' &&
-      w.activeTimer.totals?.openIntervalType === 'ACTIVE' &&
-      Boolean(w.activeTimer.totals?.openIntervalStartedAt)
-  );
-
-  useEffect(() => {
-    if (!anyActive) return;
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [anyActive]);
-
-  let totalSeconds = 0;
-  for (const w of workers) {
-    const t = w.activeTimer;
-    if (!t?.totals) continue;
-    if (
-      t.status === 'ACTIVE' &&
-      t.totals.openIntervalType === 'ACTIVE' &&
-      t.totals.openIntervalStartedAt &&
-      t.totals.closedActiveSeconds !== undefined
-    ) {
-      const openSec = Math.max(
-        0,
-        Math.floor((nowMs - new Date(t.totals.openIntervalStartedAt).getTime()) / 1000)
-      );
-      totalSeconds += Math.max(t.totals.activeSeconds, t.totals.closedActiveSeconds + openSec);
-    } else {
-      totalSeconds += t.totals.activeSeconds;
-    }
-  }
-
-  return <span className="font-mono font-extrabold">{formatDuration(totalSeconds)}</span>;
-}
-
 export function LiveCameraPage() {
   const queryClient = useQueryClient();
   const videoStageRef = useRef<HTMLDivElement | null>(null);
@@ -170,7 +132,7 @@ export function LiveCameraPage() {
   const [selectedVideo, setSelectedVideo] = useState<string>('');
   const [loopVideo, setLoopVideo] = useState<boolean>(true);
   const [zoneTaskType, setZoneTaskType] = useState<string>('ASSEMBLY');
-  const [idleThresholdSec, setIdleThresholdSec] = useState<number>(10);
+  const [idleThresholdSec, setIdleThresholdSec] = useState<number>(4);
   const [cinemaFullWidth, setCinemaFullWidth] = useState<boolean>(false);
   const [timerFilter, setTimerFilter] = useState<TimerFilter>('ALL');
   const [verifyWorkerByTrack, setVerifyWorkerByTrack] = useState<Record<string, string>>({});
@@ -256,13 +218,16 @@ export function LiveCameraPage() {
       if (sourceType === 'video' && !activeVideoFilename) {
         throw new Error('Upload or select a video first');
       }
+      const stationaryCand = idleThresholdSec <= 4 ? 3 : idleThresholdSec <= 8 ? 5 : 10;
+      const validationSec = idleThresholdSec <= 4 ? 1 : idleThresholdSec <= 8 ? 3 : 5;
       return (
         await aiApi.post('/camera/start', {
           sourceType,
           cameraIndex: deviceIndex,
           cameraId: activeCamId,
           zoneTaskType: zoneTaskType || null,
-          stationaryCandidateSeconds: idleThresholdSec,
+          stationaryCandidateSeconds: stationaryCand,
+          inactivityValidationSeconds: validationSec,
           ...(sourceType === 'video'
             ? { videoFilename: activeVideoFilename, loopVideo }
             : {}),
@@ -716,45 +681,38 @@ export function LiveCameraPage() {
 
   return (
     <div className="space-y-3">
-      {/* PRIORITY STRIP: Work & Timer KPI Overview right at top */}
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 shadow-xs">
+      {/* PRIORITY STRIP: Individual Work & Timer KPI Overview right at top (no aggregate team timer) */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 shadow-xs">
           <div>
             <div className="text-[11px] font-semibold text-emerald-800 uppercase">
               Working Right Now
             </div>
-            <div className="text-2xl font-extrabold text-emerald-950">{activeWorkersCount}</div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold text-emerald-950">{activeWorkersCount}</span>
+              <span className="text-xs font-medium text-emerald-800">
+                individual timers ticking
+              </span>
+            </div>
           </div>
           <div className="rounded-lg bg-emerald-600 p-2 text-white">
             <Clock className="h-5 w-5" />
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs">
-          <div>
-            <div className="text-[11px] font-semibold text-slate-500 uppercase">
-              Team Work Time Today
-            </div>
-            <div className="text-2xl text-slate-950">
-              <TotalTeamWorkTimer workers={workers} />
-            </div>
-          </div>
-          <div className="rounded-lg bg-slate-900 p-2 text-white">
-            <Activity className="h-5 w-5" />
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs">
+        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-xs">
           <div>
             <div className="text-[11px] font-semibold text-slate-500 uppercase">
               People on Camera
             </div>
             <div className="flex items-baseline gap-2">
               <span className="text-2xl font-extrabold text-slate-950">{tracks.length}</span>
-              {unverifiedTracks.length > 0 && (
+              {unverifiedTracks.length > 0 ? (
                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
                   {unverifiedTracks.length} unassigned
                 </span>
+              ) : (
+                <span className="text-xs text-slate-500">live detection</span>
               )}
             </div>
           </div>
@@ -765,7 +723,7 @@ export function LiveCameraPage() {
 
         <Link
           to="/alerts"
-          className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 shadow-xs transition ${
+          className={`flex items-center justify-between rounded-xl border px-4 py-2.5 shadow-xs transition ${
             idleAlertCount > 0
               ? 'border-amber-300 bg-amber-50 hover:bg-amber-100/80'
               : 'border-slate-200 bg-white hover:bg-slate-50'
@@ -773,12 +731,12 @@ export function LiveCameraPage() {
         >
           <div>
             <div className="text-[11px] font-semibold text-slate-500 uppercase">
-              Breaks &amp; Idle Alerts
+              Auto-Paused &amp; Breaks
             </div>
             <div className="flex items-baseline gap-2">
               <span className="text-2xl font-extrabold text-slate-950">{attentionCount}</span>
               <span className="text-xs text-slate-600">
-                {onBreakCount} break &bull; {idleAlertCount} alert
+                {idleAlertCount} paused/idle &bull; {onBreakCount} break
               </span>
             </div>
           </div>
@@ -1075,15 +1033,16 @@ export function LiveCameraPage() {
                 </label>
 
                 <label className="flex items-center gap-1.5 text-slate-600">
-                  <span className="font-medium">Idle Alert:</span>
+                  <span className="font-medium">Auto-Pause Idle:</span>
                   <select
                     aria-label="Inactivity Candidate Threshold"
                     value={idleThresholdSec}
                     onChange={(e) => setIdleThresholdSec(Number(e.target.value))}
                     className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-slate-800"
                   >
-                    <option value={10}>After 10s</option>
-                    <option value={5}>After 5s (Fast Demo)</option>
+                    <option value={4}>After 4s (Real-Time)</option>
+                    <option value={8}>After 8s (Balanced)</option>
+                    <option value={15}>After 15s (Relaxed)</option>
                   </select>
                 </label>
               </div>
@@ -1100,7 +1059,7 @@ export function LiveCameraPage() {
                       Live Work &amp; Employee Timers ({workers.length})
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Track active shift hours, breaks, and live camera work activity
+                      Runs live only while working on camera &bull; pauses automatically when idle or away
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 text-xs">
@@ -1228,7 +1187,7 @@ export function LiveCameraPage() {
                     Work &amp; Timer Monitor
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Live server-verified shift timers &amp; work activity
+                    Runs live only while working &bull; pauses when idle/away
                   </p>
                 </div>
                 <Link to="/reports" className="text-xs font-semibold text-sky-700 hover:underline">

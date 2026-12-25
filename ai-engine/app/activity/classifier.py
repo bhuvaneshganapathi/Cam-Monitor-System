@@ -36,6 +36,7 @@ class ActivityClassifier:
         self._low_motion_since: dict[str, Optional[float]] = {}
         self._active_since: dict[str, Optional[float]] = {}
         self._last_emitted_state: dict[str, str] = {}
+        self._last_emitted_validated: dict[str, bool] = {}
         self._last_emitted_ts: dict[str, float] = {}
 
     def evaluate(
@@ -131,11 +132,19 @@ class ActivityClassifier:
             },
         )
 
-    def _should_emit(self, track_id: str, activity: str, now: float) -> bool:
+    def _should_emit(
+        self,
+        track_id: str,
+        activity: str,
+        now: float,
+        validated: bool = False,
+    ) -> bool:
         prev = self._last_emitted_state.get(track_id)
+        prev_val = self._last_emitted_validated.get(track_id, False)
         last_ts = self._last_emitted_ts.get(track_id, 0.0)
-        if prev != activity or (now - last_ts) >= 5.0:
+        if prev != activity or (validated and not prev_val) or (now - last_ts) >= 5.0:
             self._last_emitted_state[track_id] = activity
+            self._last_emitted_validated[track_id] = validated
             self._last_emitted_ts[track_id] = now
             return True
         return False
@@ -155,11 +164,12 @@ class ActivityClassifier:
             "avgRoiMotionScore": round(avg_roi, 4),
             **(extra or {}),
         }
+        validated = bool(evidence.get("sustainedValidated", False))
         return ActivityDecision(
             activity=activity,
             confidence=round(confidence, 3),
             evidence=evidence,
-            should_emit=self._should_emit(track_id, activity, now),
+            should_emit=self._should_emit(track_id, activity, now, validated=validated),
         )
 
     def prune(self, active_track_ids: set[str]) -> None:
@@ -168,6 +178,7 @@ class ActivityClassifier:
             self._low_motion_since,
             self._active_since,
             self._last_emitted_state,
+            self._last_emitted_validated,
             self._last_emitted_ts,
         ):
             stale = [tid for tid in store if tid not in active_track_ids]

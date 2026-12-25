@@ -35,7 +35,7 @@ class VisionPipeline:
             inactivity_validation_seconds=settings.inactivity_validation_seconds,
             resume_validation_seconds=settings.resume_validation_seconds,
         )
-        self.identity_store = IdentityAssociationStore(expiry_seconds=5.0)
+        self.identity_store = IdentityAssociationStore(expiry_seconds=3.0)
         self.publisher = BackendEventPublisher(
             backend_url=settings.backend_url,
             service_id=settings.ai_service_id,
@@ -70,6 +70,7 @@ class VisionPipeline:
         video_filename: Optional[str] = None,
         loop_video: bool = True,
         stationary_candidate_seconds: Optional[int] = None,
+        inactivity_validation_seconds: Optional[int] = None,
     ) -> dict:
         with self._lock:
             if camera_index is not None:
@@ -82,8 +83,10 @@ class VisionPipeline:
                 self.source_type = source_type
             if video_filename is not None:
                 self.video_filename = Path(video_filename).name
-            if stationary_candidate_seconds is not None and stationary_candidate_seconds >= 3:
+            if stationary_candidate_seconds is not None and stationary_candidate_seconds >= 1:
                 self.classifier.stationary_candidate_seconds = stationary_candidate_seconds
+            if inactivity_validation_seconds is not None and inactivity_validation_seconds >= 1:
+                self.classifier.inactivity_validation_seconds = inactivity_validation_seconds
 
             if self._running:
                 return self.status()
@@ -190,17 +193,34 @@ class VisionPipeline:
 
             expired = self.identity_store.expire_missing(active_ids, now)
             for item in expired:
-                self.publisher.publish_activity_event(
-                    camera_id=self.camera_id,
-                    tracking_session_id=self.tracking_session_id,
-                    track_id=item.track_id,
-                    worker_id=None,
-                    identity_status="AMBIGUOUS",
-                    activity="UNKNOWN",
-                    confidence=0.0,
-                    model_version=self.tracker.model_version,
-                    evidence={"reason": "track_lost_expired"},
-                )
+                if item.worker_id is not None and self.camera_id:
+                    # Verified worker left the camera frame while monitoring online -> pause work timer
+                    self.publisher.publish_activity_event(
+                        camera_id=self.camera_id,
+                        tracking_session_id=self.tracking_session_id,
+                        track_id=item.track_id,
+                        worker_id=item.worker_id,
+                        identity_status="VERIFIED",
+                        activity="POSSIBLE_INACTIVITY",
+                        confidence=0.95,
+                        model_version=self.tracker.model_version,
+                        evidence={
+                            "reason": "worker_left_camera_frame",
+                            "sustainedValidated": True,
+                        },
+                    )
+                else:
+                    self.publisher.publish_activity_event(
+                        camera_id=self.camera_id,
+                        tracking_session_id=self.tracking_session_id,
+                        track_id=item.track_id,
+                        worker_id=None,
+                        identity_status="AMBIGUOUS",
+                        activity="UNKNOWN",
+                        confidence=0.0,
+                        model_version=self.tracker.model_version,
+                        evidence={"reason": "track_lost_expired"},
+                    )
 
             activity_snapshot: dict[str, dict] = {}
             tracks_payload: list[dict] = []

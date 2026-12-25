@@ -53,7 +53,7 @@ export function ReportsPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900">
-            Team &amp; Individual Work-Time Reports
+            Employee &amp; Individual Work-Time Reports
           </h2>
           <p className="text-sm text-slate-500">
             Reconciled directly from persisted PostgreSQL work intervals and activity logs

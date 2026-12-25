@@ -224,7 +224,82 @@ aiRouter.post('/events', requireAiServiceAuth, async (req, res) => {
       if (payload.activity === 'UNKNOWN') {
         // Explicit safeguard: UNKNOWN never pauses a timer
       } else if (payload.activity === 'POSSIBLE_INACTIVITY') {
-        if (openSession.status === 'ACTIVE') {
+        const isValidatedAutoPause =
+          Boolean(payload.evidence?.sustainedValidated) &&
+          canAutoPauseForActivity({
+            activityType: payload.activity,
+            identityStatus: 'VERIFIED',
+            cameraOnline: true,
+            aiOnline: true,
+            autoPausePolicyEnabled: Boolean(policy?.autoPauseOnValidatedIdle),
+          });
+
+        if (
+          (openSession.status === 'ACTIVE' || openSession.status === 'IDLE_PENDING') &&
+          isValidatedAutoPause
+        ) {
+          await transitionWorkerTimer({
+            workerId: resolvedWorker.id,
+            toState: 'PAUSED_INACTIVE',
+            eventType: 'INACTIVITY_PAUSED',
+            reason:
+              payload.evidence?.reason === 'worker_left_camera_frame'
+                ? 'Auto-paused: worker left camera view'
+                : 'Auto-paused: worker stopped working (sustained inactivity)',
+            idempotencyKey: `ai-pause:${payload.eventId}`,
+            sourceEventId: savedEvent.id,
+            occurredAt: observedAt,
+          });
+
+          const updatedIdle = await prisma.inactivityEvent.updateMany({
+            where: {
+              workerId: resolvedWorker.id,
+              workSessionId: openSession.id,
+              status: { in: ['CANDIDATE', 'WARNING'] },
+            },
+            data: { status: 'VALIDATED_PAUSE', validatedAt: observedAt },
+          });
+
+          if (updatedIdle.count === 0) {
+            await prisma.inactivityEvent.create({
+              data: {
+                factoryId: camera.factoryId,
+                workerId: resolvedWorker.id,
+                workSessionId: openSession.id,
+                startAt: observedAt,
+                validatedAt: observedAt,
+                status: 'VALIDATED_PAUSE',
+                evidenceSummary: {
+                  activityEventId: savedEvent.id,
+                  confidence: payload.confidence,
+                  ...(payload.evidence ?? {}),
+                },
+              },
+            });
+          }
+
+          const pauseAlert = await prisma.alert.create({
+            data: {
+              factoryId: camera.factoryId,
+              departmentId: resolvedWorker.departmentId,
+              workerId: resolvedWorker.id,
+              cameraId: camera.id,
+              alertType: 'TIMER_PAUSED',
+              severity: 'WARNING',
+              status: 'OPEN',
+              title: `Work timer auto-paused: ${resolvedWorker.name}`,
+              message:
+                payload.evidence?.reason === 'worker_left_camera_frame'
+                  ? 'Worker left the camera frame; work timer paused automatically until they resume work.'
+                  : 'Worker stopped active work; timer paused automatically and will resume when work restarts.',
+            },
+          });
+          emitScopedEvent('alert:created', pauseAlert, {
+            factoryId: camera.factoryId,
+            departmentId: resolvedWorker.departmentId,
+            workerId: resolvedWorker.id,
+          });
+        } else if (openSession.status === 'ACTIVE') {
           await transitionWorkerTimer({
             workerId: resolvedWorker.id,
             toState: 'IDLE_PENDING',
@@ -261,58 +336,10 @@ aiRouter.post('/events', requireAiServiceAuth, async (req, res) => {
               status: 'OPEN',
               title: `Possible inactivity: ${resolvedWorker.name}`,
               message:
-                'Low movement observed without confirmed stationary task context. Review required.',
+                'Worker appears idle; timer will auto-pause if inactivity continues.',
             },
           });
           emitScopedEvent('alert:created', alert, {
-            factoryId: camera.factoryId,
-            departmentId: resolvedWorker.departmentId,
-            workerId: resolvedWorker.id,
-          });
-        } else if (
-          openSession.status === 'IDLE_PENDING' &&
-          Boolean(payload.evidence?.sustainedValidated) &&
-          canAutoPauseForActivity({
-            activityType: payload.activity,
-            identityStatus: 'VERIFIED',
-            cameraOnline: true,
-            aiOnline: true,
-            autoPausePolicyEnabled: Boolean(policy?.autoPauseOnValidatedIdle),
-          })
-        ) {
-          await transitionWorkerTimer({
-            workerId: resolvedWorker.id,
-            toState: 'PAUSED_INACTIVE',
-            eventType: 'INACTIVITY_PAUSED',
-            reason: 'Policy-validated sustained inactivity',
-            idempotencyKey: `ai-pause:${payload.eventId}`,
-            sourceEventId: savedEvent.id,
-            occurredAt: observedAt,
-          });
-
-          await prisma.inactivityEvent.updateMany({
-            where: {
-              workerId: resolvedWorker.id,
-              workSessionId: openSession.id,
-              status: { in: ['CANDIDATE', 'WARNING'] },
-            },
-            data: { status: 'VALIDATED_PAUSE', validatedAt: observedAt },
-          });
-
-          const pauseAlert = await prisma.alert.create({
-            data: {
-              factoryId: camera.factoryId,
-              departmentId: resolvedWorker.departmentId,
-              workerId: resolvedWorker.id,
-              cameraId: camera.id,
-              alertType: 'TIMER_PAUSED',
-              severity: 'WARNING',
-              status: 'OPEN',
-              title: `Timer paused: ${resolvedWorker.name}`,
-              message: 'Timer paused under approved inactivity policy.',
-            },
-          });
-          emitScopedEvent('alert:created', pauseAlert, {
             factoryId: camera.factoryId,
             departmentId: resolvedWorker.departmentId,
             workerId: resolvedWorker.id,

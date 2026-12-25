@@ -158,16 +158,23 @@ async function main() {
 
   const policy = await prisma.activityPolicy.upsert({
     where: { factoryId_name: { factoryId: factory.id, name: 'Demo Conservative Policy' } },
-    update: {},
+    update: {
+      samplingWindowSeconds: 3,
+      stationaryCandidateSec: 3,
+      warningPeriodSeconds: 2,
+      inactivityValidationSec: 2,
+      resumeValidationSeconds: 1,
+      autoPauseOnValidatedIdle: true,
+    },
     create: {
       factoryId: factory.id,
       name: 'Demo Conservative Policy',
       samplingWindowSeconds: 3,
-      stationaryCandidateSec: 10,
-      warningPeriodSeconds: 5,
-      inactivityValidationSec: 15,
-      resumeValidationSeconds: 3,
-      autoPauseOnValidatedIdle: false,
+      stationaryCandidateSec: 3,
+      warningPeriodSeconds: 2,
+      inactivityValidationSec: 2,
+      resumeValidationSeconds: 1,
+      autoPauseOnValidatedIdle: true,
     },
   });
 

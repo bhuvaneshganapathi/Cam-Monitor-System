@@ -38,10 +38,10 @@ class Settings(BaseSettings):
     raw_video_storage: bool = Field(default=False, alias="RAW_VIDEO_STORAGE")
 
     activity_window_seconds: int = Field(default=3, ge=1, alias="ACTIVITY_WINDOW_SECONDS")
-    stationary_candidate_seconds: int = Field(default=10, ge=3, alias="STATIONARY_CANDIDATE_SECONDS")
-    warning_period_seconds: int = Field(default=5, ge=1, alias="WARNING_PERIOD_SECONDS")
-    inactivity_validation_seconds: int = Field(default=15, ge=5, alias="INACTIVITY_VALIDATION_SECONDS")
-    resume_validation_seconds: int = Field(default=3, ge=1, alias="RESUME_VALIDATION_SECONDS")
+    stationary_candidate_seconds: int = Field(default=3, ge=1, alias="STATIONARY_CANDIDATE_SECONDS")
+    warning_period_seconds: int = Field(default=2, ge=1, alias="WARNING_PERIOD_SECONDS")
+    inactivity_validation_seconds: int = Field(default=2, ge=1, alias="INACTIVITY_VALIDATION_SECONDS")
+    resume_validation_seconds: int = Field(default=1, ge=1, alias="RESUME_VALIDATION_SECONDS")
 
 
 @lru_cache(maxsize=1)
