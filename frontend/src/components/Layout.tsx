@@ -35,6 +35,7 @@ export function Layout() {
   const [bellOpen, setBellOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => location.pathname === '/live-camera');
   const initialAlertsLoaded = useRef(false);
+  const isLiveCameraRoute = location.pathname === '/live-camera';
 
   const isWorkerOnly =
     Boolean(user) && user!.roles.length === 1 && user!.roles[0] === 'WORKER';
@@ -167,6 +168,9 @@ export function Layout() {
                 to={item.to}
                 end={item.to === '/'}
                 title={item.label}
+                onClick={() => {
+                  if (item.to === '/live-camera') setSidebarCollapsed(true);
+                }}
                 className={({ isActive }) =>
                   `relative flex items-center ${
                     sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
@@ -217,7 +221,11 @@ export function Layout() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="relative flex items-center justify-between border-b border-slate-200 bg-white px-5 py-2.5">
+        <header
+          className={`relative flex items-center justify-between border-b border-slate-200 bg-white px-4 ${
+            isLiveCameraRoute ? 'py-1.5' : 'py-2.5'
+          }`}
+        >
           <div className="flex items-center gap-2 text-xs text-slate-600">
             <span className="font-semibold text-slate-800">
               Factory Workforce Activity &amp; Timing
@@ -321,7 +329,7 @@ export function Layout() {
           </div>
         )}
 
-        <main className="flex-1 p-4 lg:p-5">
+        <main className={`flex-1 ${isLiveCameraRoute ? 'p-2 lg:p-3' : 'p-4 lg:p-5'}`}>
           <Outlet />
         </main>
       </div>
