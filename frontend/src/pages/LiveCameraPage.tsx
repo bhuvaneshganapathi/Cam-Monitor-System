@@ -6,12 +6,26 @@ import { StatusBadge } from '../components/StatusBadge';
 import { AI_ENGINE_URL, aiApi, api, formatDuration } from '../services/api';
 import type { AiTrackItem, CameraRecord, WorkerRecord } from '../types/domain';
 
+interface DemoVideoItem {
+  filename: string;
+  sizeBytes: number;
+  fps: number;
+  frameCount: number;
+  durationSeconds: number;
+  width?: number;
+  height?: number;
+}
+
 export function LiveCameraPage() {
   const queryClient = useQueryClient();
   const [selectedCameraId, setSelectedCameraId] = useState<string>('');
+  const [sourceType, setSourceType] = useState<'webcam' | 'video'>('video');
   const [deviceIndex, setDeviceIndex] = useState<number>(0);
+  const [selectedVideo, setSelectedVideo] = useState<string>('');
+  const [loopVideo, setLoopVideo] = useState<boolean>(true);
   const [zoneTaskType, setZoneTaskType] = useState<string>('ASSEMBLY');
   const [verifyWorkerByTrack, setVerifyWorkerByTrack] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,6 +46,11 @@ export function LiveCameraPage() {
     queryFn: async () => (await aiApi.get('/camera/devices')).data,
   });
 
+  const { data: demoVideosData } = useQuery<{ videos: DemoVideoItem[] }>({
+    queryKey: ['ai-demo-videos'],
+    queryFn: async () => (await aiApi.get('/camera/demo-videos')).data,
+  });
+
   const { data: aiStatus } = useQuery({
     queryKey: ['ai-status'],
     queryFn: async () => (await aiApi.get('/status')).data,
@@ -39,30 +58,71 @@ export function LiveCameraPage() {
   });
 
   const activeCamId = selectedCameraId || cameras[0]?.id || '';
+  const demoVideos = demoVideosData?.videos ?? [];
+  const activeVideoFilename = selectedVideo || demoVideos[0]?.filename || '';
+
+  const handleUploadVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await aiApi.post('/camera/upload-demo-video', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 60000,
+      });
+      setSelectedVideo(res.data.filename);
+      setSourceType('video');
+      setFeedback(
+        `Uploaded demo video "${res.data.originalName}" (${res.data.durationSeconds}s, ${res.data.width}x${res.data.height}). Click Start Stream to track.`
+      );
+      queryClient.invalidateQueries({ queryKey: ['ai-demo-videos'] });
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || err?.message || 'Failed to upload demo video');
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
 
   const startMutation = useMutation({
-    mutationFn: async () =>
-      (
+    mutationFn: async () => {
+      if (sourceType === 'video' && !activeVideoFilename) {
+        throw new Error('Upload or select a demo video first');
+      }
+      return (
         await aiApi.post('/camera/start', {
+          sourceType,
           cameraIndex: deviceIndex,
           cameraId: activeCamId,
           zoneTaskType: zoneTaskType || null,
+          ...(sourceType === 'video'
+            ? { videoFilename: activeVideoFilename, loopVideo }
+            : {}),
         })
-      ).data,
+      ).data;
+    },
     onSuccess: () => {
       setError(null);
-      setFeedback('Multi-person camera tracking pipeline started.');
+      setFeedback(
+        sourceType === 'video'
+          ? `Tracking uploaded demo video (${activeVideoFilename}).`
+          : 'Live webcam tracking pipeline started.'
+      );
       queryClient.invalidateQueries({ queryKey: ['ai-status'] });
       queryClient.invalidateQueries({ queryKey: ['cameras'] });
     },
-    onError: (err: any) => setError(err?.message || 'Unable to start AI camera pipeline'),
+    onError: (err: any) =>
+      setError(err?.response?.data?.detail || err?.message || 'Unable to start AI pipeline'),
   });
 
   const stopMutation = useMutation({
     mutationFn: async () => (await aiApi.post('/camera/stop')).data,
     onSuccess: () => {
       setError(null);
-      setFeedback('Camera pipeline stopped. Worker timers remain preserved.');
+      setFeedback('Stream stopped. Worker timers remain preserved.');
       queryClient.invalidateQueries({ queryKey: ['ai-status'] });
       queryClient.invalidateQueries({ queryKey: ['cameras'] });
     },
@@ -105,9 +165,13 @@ export function LiveCameraPage() {
         if (tState === 'NOT_STARTED' || tState === 'COMPLETED') {
           await api.post('/timers/start', {
             workerId: worker.id,
-            reason: `Verified on camera (${trackId})`,
+            reason: `Verified on stream (${trackId})`,
           });
-        } else if (tState === 'PAUSED_INACTIVE' || tState === 'ON_BREAK' || tState === 'IDLE_PENDING') {
+        } else if (
+          tState === 'PAUSED_INACTIVE' ||
+          tState === 'ON_BREAK' ||
+          tState === 'IDLE_PENDING'
+        ) {
           await api.post('/timers/resume', {
             workerId: worker.id,
             reason: `Resumed on track verification (${trackId})`,
@@ -166,10 +230,34 @@ export function LiveCameraPage() {
             Multi-Person Live Tracking &amp; Activity Monitor
           </h2>
           <p className="text-sm text-slate-500">
-            Temporary ByteTrack IDs are mapped to employees only after verification; every employee has an independent timer
+            Track live webcam or uploaded working demo videos with YOLO11n + ByteTrack and independent timers
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs">
+            <button
+              type="button"
+              disabled={aiStatus?.running}
+              onClick={() => setSourceType('video')}
+              className={`rounded px-2.5 py-1 font-medium ${
+                sourceType === 'video' ? 'bg-sky-600 text-white' : 'text-slate-700'
+              }`}
+            >
+              Demo Video
+            </button>
+            <button
+              type="button"
+              disabled={aiStatus?.running}
+              onClick={() => setSourceType('webcam')}
+              className={`rounded px-2.5 py-1 font-medium ${
+                sourceType === 'webcam' ? 'bg-sky-600 text-white' : 'text-slate-700'
+              }`}
+            >
+              Live Webcam
+            </button>
+          </div>
+
           <select
             aria-label="Registered Camera"
             value={activeCamId}
@@ -183,18 +271,57 @@ export function LiveCameraPage() {
             ))}
           </select>
 
-          <select
-            aria-label="Local Camera Device"
-            value={deviceIndex}
-            onChange={(e) => setDeviceIndex(Number(e.target.value))}
-            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm"
-          >
-            {devices.map((d) => (
-              <option key={d.index} value={d.index}>
-                {d.label}
-              </option>
-            ))}
-          </select>
+          {sourceType === 'webcam' ? (
+            <select
+              aria-label="Local Camera Device"
+              value={deviceIndex}
+              onChange={(e) => setDeviceIndex(Number(e.target.value))}
+              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm"
+            >
+              {devices.map((d) => (
+                <option key={d.index} value={d.index}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <>
+              <select
+                aria-label="Demo Video File"
+                value={activeVideoFilename}
+                onChange={(e) => setSelectedVideo(e.target.value)}
+                className="max-w-xs rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm"
+              >
+                {demoVideos.length === 0 ? (
+                  <option value="">No demo videos uploaded</option>
+                ) : (
+                  demoVideos.map((v) => (
+                    <option key={v.filename} value={v.filename}>
+                      {v.filename} ({v.durationSeconds}s)
+                    </option>
+                  ))
+                )}
+              </select>
+              <label className="cursor-pointer rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                {uploading ? 'Uploading...' : 'Upload Video'}
+                <input
+                  type="file"
+                  accept=".mp4,.mov,.avi,.mkv,.webm"
+                  onChange={handleUploadVideo}
+                  disabled={uploading || aiStatus?.running}
+                  className="hidden"
+                />
+              </label>
+              <label className="flex items-center gap-1 text-xs text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={loopVideo}
+                  onChange={(e) => setLoopVideo(e.target.checked)}
+                />
+                Loop
+              </label>
+            </>
+          )}
 
           <select
             aria-label="Workstation Context"
@@ -214,7 +341,7 @@ export function LiveCameraPage() {
             disabled={startMutation.isPending || aiStatus?.running}
             className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
           >
-            Start Webcam
+            Start Stream
           </button>
           <button
             type="button"
@@ -222,7 +349,7 @@ export function LiveCameraPage() {
             disabled={stopMutation.isPending || !aiStatus?.running}
             className="rounded-md bg-rose-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-50"
           >
-            Stop Webcam
+            Stop
           </button>
         </div>
       </div>
@@ -242,8 +369,9 @@ export function LiveCameraPage() {
         <div className="rounded-lg border border-slate-200 bg-slate-950 p-3 shadow-sm lg:col-span-2">
           <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
             <span>
-              Stream: {aiStatus?.running ? 'LIVE' : 'IDLE'} &bull; FPS:{' '}
-              {aiStatus?.measuredFps ?? 0} &bull; Inference: {aiStatus?.inferenceMs ?? 0} ms
+              Source: {aiStatus?.sourceType ?? sourceType} ({aiStatus?.running ? 'LIVE' : 'IDLE'})
+              &bull; FPS: {aiStatus?.measuredFps ?? 0} &bull; Inference:{' '}
+              {aiStatus?.inferenceMs ?? 0} ms
             </span>
             <span>
               People detected: {tracks.length} &bull; Buffered events:{' '}
@@ -268,7 +396,7 @@ export function LiveCameraPage() {
           <div className="mt-4 max-h-96 space-y-3 overflow-y-auto">
             {tracks.length === 0 ? (
               <div className="rounded-md bg-slate-50 p-4 text-center text-xs text-slate-500">
-                No active person tracks detected yet.
+                No active person tracks detected yet. Click Start Stream above.
               </div>
             ) : (
               tracks.map((track) => (

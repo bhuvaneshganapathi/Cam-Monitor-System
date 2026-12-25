@@ -48,6 +48,10 @@ class YoloPersonTracker:
     def load_error(self) -> Optional[str]:
         return self._load_error
 
+    def reset_tracker(self) -> None:
+        if self._model is not None and hasattr(self._model, "predictor"):
+            self._model.predictor = None
+
     def detect_and_track(self, frame: np.ndarray) -> list[TrackedPerson]:
         if not self.ensure_loaded():
             return []

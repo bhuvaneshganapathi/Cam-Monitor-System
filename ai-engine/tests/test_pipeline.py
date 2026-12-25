@@ -1,8 +1,13 @@
+from pathlib import Path
+import time
+
+import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 
 from app.activity.classifier import ActivityClassifier
 from app.camera.rtsp import redact_rtsp_url
+from app.camera.video_file import VideoFileSource
 from app.events.publisher import BackendEventPublisher
 from app.identity.store import IdentityAssociationStore
 from app.main import app
@@ -21,7 +26,6 @@ def test_motion_extractor_detects_roi_micro_motion():
     extractor = MotionFeatureExtractor()
     frame1 = np.zeros((360, 640, 3), dtype=np.uint8)
     frame2 = np.zeros((360, 640, 3), dtype=np.uint8)
-    # Simulate hand/arm motion inside bounding box without moving bbox center
     frame2[120:180, 220:280] = 200
 
     s1 = extractor.compute("track-1", frame1, (200, 100, 300, 300), 1.0)
@@ -39,7 +43,6 @@ def test_activity_classifier_respects_stationary_work_and_unknown_safeguards():
         inactivity_validation_seconds=15,
     )
 
-    # Low confidence -> UNKNOWN
     d_unknown = clf.evaluate(
         "track-1",
         0.30,
@@ -47,7 +50,6 @@ def test_activity_classifier_respects_stationary_work_and_unknown_safeguards():
     )
     assert d_unknown.activity == "UNKNOWN"
 
-    # Stationary inspection zone -> STATIONARY_WORK even with zero motion over 30s
     d_zone = clf.evaluate(
         "track-2",
         0.85,
@@ -56,7 +58,6 @@ def test_activity_classifier_respects_stationary_work_and_unknown_safeguards():
     )
     assert d_zone.activity == "STATIONARY_WORK"
 
-    # Uncontextualized low motion: observing -> POSSIBLE_INACTIVITY -> sustainedValidated
     d_obs = clf.evaluate(
         "track-3",
         0.88,
@@ -86,7 +87,6 @@ def test_identity_store_verification_and_expiry():
     entry = store.verify("track-1", "worker-1", "EMP-1001 Aarav", now=10.0)
     assert entry.identity_status == "VERIFIED"
 
-    # Re-assigning same worker to track-2 removes stale track-1
     store.verify("track-2", "worker-1", "EMP-1001 Aarav", now=12.0)
     assert "track-1" not in store.snapshot()
 
@@ -119,7 +119,34 @@ def test_publisher_buffers_on_connection_error():
     assert pub.buffered_count == 3
 
 
-def test_ai_api_endpoints_status_and_verify():
+def test_video_file_source_reads_frames(tmp_path: Path):
+    video_path = tmp_path / "sample.avi"
+    writer = cv2.VideoWriter(
+        str(video_path),
+        cv2.VideoWriter_fourcc(*"MJPG"),
+        10.0,
+        (320, 240),
+    )
+    for i in range(5):
+        frame = np.full((240, 320, 3), i * 30, dtype=np.uint8)
+        writer.write(frame)
+    writer.release()
+
+    src = VideoFileSource(str(video_path), width=320, height=240, loop=True)
+    assert src.connect() is True
+    frame_obj = None
+    for _ in range(20):
+        frame_obj = src.read_frame()
+        if frame_obj is not None:
+            break
+        time.sleep(0.05)
+    assert frame_obj is not None
+    assert frame_obj.image.shape == (240, 320, 3)
+    assert src.health().source_type == "DEMO_VIDEO"
+    src.close()
+
+
+def test_ai_api_endpoints_status_verify_and_demo_videos():
     client = TestClient(app)
     res_status = client.get("/status")
     assert res_status.status_code == 200
@@ -131,6 +158,16 @@ def test_ai_api_endpoints_status_and_verify():
     )
     assert res_verify.status_code == 200
     assert res_verify.json()["identityStatus"] == "VERIFIED"
+
+    res_videos = client.get("/camera/demo-videos")
+    assert res_videos.status_code == 200
+    assert "videos" in res_videos.json()
+
+    bad_upload = client.post(
+        "/camera/upload-demo-video",
+        files={"file": ("malware.exe", b"not-a-video", "application/octet-stream")},
+    )
+    assert bad_upload.status_code == 400
 
     res_snap = client.get("/snapshot.jpg")
     assert res_snap.status_code == 200

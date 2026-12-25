@@ -1,3 +1,4 @@
+from pathlib import Path
 import threading
 import time
 import uuid
@@ -14,6 +15,9 @@ from app.detection.detector import TrackedPerson, YoloPersonTracker, draw_overla
 from app.events.publisher import BackendEventPublisher
 from app.identity.store import IdentityAssociationStore
 from app.motion.features import MotionFeatureExtractor
+
+DEMO_UPLOADS_DIR = Path(__file__).resolve().parents[2] / "demo_uploads"
+DEMO_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class VisionPipeline:
@@ -40,6 +44,8 @@ class VisionPipeline:
 
         self.camera_id: str = settings.camera_id
         self.camera_index: int = settings.camera_index
+        self.source_type: str = settings.camera_source
+        self.video_filename: Optional[str] = None
         self.zone_task_type: Optional[str] = None
         self.tracking_session_id: str = str(uuid.uuid4())
 
@@ -60,6 +66,9 @@ class VisionPipeline:
         camera_index: Optional[int] = None,
         camera_id: Optional[str] = None,
         zone_task_type: Optional[str] = None,
+        source_type: Optional[str] = None,
+        video_filename: Optional[str] = None,
+        loop_video: bool = True,
     ) -> dict:
         with self._lock:
             if camera_index is not None:
@@ -68,15 +77,31 @@ class VisionPipeline:
                 self.camera_id = camera_id
             if zone_task_type is not None:
                 self.zone_task_type = zone_task_type
+            if source_type is not None:
+                self.source_type = source_type
+            if video_filename is not None:
+                self.video_filename = Path(video_filename).name
 
             if self._running:
                 return self.status()
 
+            resolved_video_path = ""
+            if self.source_type == "video":
+                if not self.video_filename:
+                    raise ValueError("videoFilename is required when sourceType is 'video'")
+                candidate = (DEMO_UPLOADS_DIR / Path(self.video_filename).name).resolve()
+                if DEMO_UPLOADS_DIR.resolve() not in candidate.parents or not candidate.is_file():
+                    raise FileNotFoundError(f"Demo video not found: {self.video_filename}")
+                resolved_video_path = str(candidate)
+
             self.tracking_session_id = str(uuid.uuid4())
             self.identity_store.clear()
+            self.tracker.reset_tracker()
             self.camera = create_camera_source(
-                source_type=self.settings.camera_source,
+                source_type=self.source_type,
                 camera_index=self.camera_index,
+                video_path=resolved_video_path,
+                loop_video=loop_video,
                 width=self.settings.frame_width,
                 height=self.settings.frame_height,
             )
@@ -92,7 +117,7 @@ class VisionPipeline:
                     status="ONLINE" if connected else "OFFLINE",
                     tracking_session_id=self.tracking_session_id,
                     model_version=self.tracker.model_version,
-                    reason=None if connected else "Initial webcam connection unavailable",
+                    reason=None if connected else "Initial camera source connection unavailable",
                 )
             return self.status()
 
@@ -280,6 +305,8 @@ class VisionPipeline:
         cam_health = self.camera.health().to_dict() if self.camera is not None else None
         return {
             "running": self._running,
+            "sourceType": self.source_type,
+            "videoFilename": self.video_filename,
             "cameraId": self.camera_id,
             "cameraIndex": self.camera_index,
             "trackingSessionId": self.tracking_session_id,

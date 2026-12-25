@@ -3,6 +3,7 @@ import cv2
 
 from app.camera.base import CameraSource
 from app.camera.rtsp import RTSPSource
+from app.camera.video_file import VideoFileSource
 from app.camera.webcam import WebcamSource
 
 
@@ -10,11 +11,16 @@ def create_camera_source(
     source_type: str,
     camera_index: int = 0,
     rtsp_url: str = "",
+    video_path: str = "",
+    loop_video: bool = True,
     width: int = 640,
     height: int = 360,
 ) -> CameraSource:
-    if source_type.lower() == "rtsp":
+    normalized = source_type.lower()
+    if normalized == "rtsp":
         return RTSPSource(rtsp_url=rtsp_url, width=width, height=height)
+    if normalized == "video":
+        return VideoFileSource(video_path=video_path, width=width, height=height, loop=loop_video)
     return WebcamSource(device_index=camera_index, width=width, height=height)
 
 

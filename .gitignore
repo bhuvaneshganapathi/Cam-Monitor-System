@@ -31,6 +31,7 @@ logs/
 # AI model weights & raw media (never commit raw video or large weights)
 ai-engine/models/*.pt
 ai-engine/models/*.onnx
+ai-engine/demo_uploads/
 *.mp4
 *.avi
 *.mkv
