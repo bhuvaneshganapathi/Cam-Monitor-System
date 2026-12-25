@@ -5,7 +5,6 @@ import {
   Camera,
   CheckCircle2,
   Clock,
-  Coffee,
   Expand,
   Maximize2,
   Minimize2,
@@ -16,10 +15,10 @@ import {
   Users,
   Video,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LiveTimerDisplay } from '../components/LiveTimerDisplay';
-import { AI_ENGINE_URL, aiApi, api, formatDuration } from '../services/api';
+import { AI_ENGINE_URL, aiApi, api } from '../services/api';
 import type { AiTrackItem, CameraRecord, TimerState, WorkerRecord } from '../types/domain';
 
 interface DemoVideoItem {
@@ -125,6 +124,8 @@ function workerPriority(state: TimerState): number {
 export function LiveCameraPage() {
   const queryClient = useQueryClient();
   const videoStageRef = useRef<HTMLDivElement | null>(null);
+  const lastSyncRef = useRef<number>(0);
+  const syncInFlightRef = useRef<boolean>(false);
 
   const [selectedCameraId, setSelectedCameraId] = useState<string>('');
   const [sourceType, setSourceType] = useState<'webcam' | 'video'>('video');
@@ -249,12 +250,20 @@ export function LiveCameraPage() {
   });
 
   const stopMutation = useMutation({
-    mutationFn: async () => (await aiApi.post('/camera/stop')).data,
+    mutationFn: async () => {
+      const stopped = (await aiApi.post('/camera/stop')).data;
+      await api.post('/timers/pause-off-camera', {
+        activeWorkerIdsOnCamera: [],
+        reason: 'Camera tracking stopped',
+      });
+      return stopped;
+    },
     onSuccess: () => {
       setError(null);
-      setFeedback('Camera tracking paused. Active work timers continue safely.');
+      setFeedback('Camera stopped. Work timers stopped automatically.');
       queryClient.invalidateQueries({ queryKey: ['ai-status'] });
       queryClient.invalidateQueries({ queryKey: ['cameras'] });
+      queryClient.invalidateQueries({ queryKey: ['workers'] });
     },
   });
 
@@ -291,31 +300,34 @@ export function LiveCameraPage() {
         if (!checkedIn) {
           await api.post('/attendance/check-in', { workerId: worker.id });
         }
-        const tState = worker.activeTimer?.status ?? 'NOT_STARTED';
-        if (tState === 'NOT_STARTED' || tState === 'COMPLETED') {
-          await api.post('/timers/start', {
-            workerId: worker.id,
-            reason: `Linked on camera (${trackId})`,
-          });
-        } else if (
-          tState === 'PAUSED_INACTIVE' ||
-          tState === 'ON_BREAK' ||
-          tState === 'IDLE_PENDING'
-        ) {
-          await api.post('/timers/resume', {
-            workerId: worker.id,
-            reason: `Resumed from camera link (${trackId})`,
-          });
+        const matchedTrack = (aiStatus?.tracks ?? []).find(
+          (t: AiTrackItem) => t.trackId === trackId
+        );
+        const activelyWorkingNow =
+          matchedTrack && matchedTrack.activity !== 'POSSIBLE_INACTIVITY';
+        if (activelyWorkingNow) {
+          const tState = worker.activeTimer?.status ?? 'NOT_STARTED';
+          if (tState === 'NOT_STARTED' || tState === 'COMPLETED') {
+            await api.post('/timers/start', {
+              workerId: worker.id,
+              reason: `Started automatically on camera (${trackId})`,
+            });
+          } else if (
+            tState === 'PAUSED_INACTIVE' ||
+            tState === 'ON_BREAK' ||
+            tState === 'IDLE_PENDING'
+          ) {
+            await api.post('/timers/resume', {
+              workerId: worker.id,
+              reason: `Resumed automatically on work (${trackId})`,
+            });
+          }
         }
       }
     },
-    onSuccess: (_data, vars) => {
+    onSuccess: () => {
       setError(null);
-      setFeedback(
-        vars.autoStartTimer
-          ? 'Employee linked to camera track and work timer started.'
-          : 'Employee linked to camera track.'
-      );
+      setFeedback('Employee linked. Timer runs automatically while they work on camera.');
       queryClient.invalidateQueries({ queryKey: ['ai-status'] });
       queryClient.invalidateQueries({ queryKey: ['cameras'] });
       queryClient.invalidateQueries({ queryKey: ['workers'] });
@@ -324,47 +336,50 @@ export function LiveCameraPage() {
       setError(err?.response?.data?.error?.message || err?.message || 'Verification failed'),
   });
 
-  const directStartWorkMutation = useMutation({
-    mutationFn: async (worker: WorkerRecord) => {
-      const checkedIn = (worker.attendanceRecords?.length ?? 0) > 0;
-      if (!checkedIn) {
-        await api.post('/attendance/check-in', { workerId: worker.id });
-      }
-      await api.post('/timers/start', {
-        workerId: worker.id,
-        reason: 'Started directly from Work & Timer Monitor',
-      });
-    },
-    onSuccess: () => {
-      setError(null);
-      queryClient.invalidateQueries({ queryKey: ['workers'] });
-    },
-    onError: (err: any) =>
-      setError(err?.response?.data?.error?.message || err?.message || 'Unable to start work timer'),
-  });
-
-  const timerAction = useMutation({
-    mutationFn: async ({
-      path,
-      workerId,
-      reason,
-    }: {
-      path: string;
-      workerId: string;
-      reason?: string;
-    }) => api.post(`/timers/${path}`, { workerId, ...(reason ? { reason } : {}) }),
-    onSuccess: () => {
-      setError(null);
-      queryClient.invalidateQueries({ queryKey: ['workers'] });
-    },
-    onError: (err: any) =>
-      setError(err?.response?.data?.error?.message || err?.message || 'Unable to update timer'),
-  });
-
   const tracks: AiTrackItem[] = aiStatus?.tracks ?? [];
   const devices: Array<{ index: number; label: string }> = devicesData?.devices ?? [
     { index: 0, label: 'Default Webcam (0)' },
   ];
+
+  // Auto-stop any timer whose employee is off camera or not running when camera stops
+  useEffect(() => {
+    if (!aiStatus || workers.length === 0 || syncInFlightRef.current) return;
+    const liveTracks: AiTrackItem[] = aiStatus.tracks ?? [];
+    const activeOnCam = aiStatus.running
+      ? liveTracks
+          .filter(
+            (t) =>
+              t.identityStatus === 'VERIFIED' &&
+              Boolean(t.workerId) &&
+              t.activity !== 'POSSIBLE_INACTIVITY'
+          )
+          .map((t) => t.workerId as string)
+      : [];
+    const activeSet = new Set(activeOnCam);
+    const hasStaleRunning = workers.some(
+      (w) =>
+        (w.activeTimer?.status === 'ACTIVE' || w.activeTimer?.status === 'IDLE_PENDING') &&
+        !activeSet.has(w.id)
+    );
+    if (!hasStaleRunning) return;
+    const now = Date.now();
+    if (now - lastSyncRef.current < 2500) return;
+
+    lastSyncRef.current = now;
+    syncInFlightRef.current = true;
+    api
+      .post('/timers/pause-off-camera', {
+        activeWorkerIdsOnCamera: activeOnCam,
+        reason: aiStatus.running
+          ? 'Worker not actively working on camera'
+          : 'Camera monitoring stopped',
+      })
+      .then(() => queryClient.invalidateQueries({ queryKey: ['workers'] }))
+      .catch(() => {})
+      .finally(() => {
+        syncInFlightRef.current = false;
+      });
+  }, [aiStatus, workers, queryClient]);
 
   const trackByWorkerId = new Map<string, AiTrackItem>();
   for (const t of tracks) {
@@ -416,11 +431,7 @@ export function LiveCameraPage() {
           const liveTrack = trackByWorkerId.get(w.id);
           const tState: TimerState = w.activeTimer?.status ?? 'NOT_STARTED';
           const statusMeta = getFriendlyTimerStatus(tState);
-          const checkedIn = (w.attendanceRecords?.length ?? 0) > 0;
-          const activeSec = w.activeTimer?.totals?.activeSeconds ?? 0;
-          const breakSec = w.activeTimer?.totals?.breakSeconds ?? 0;
-          const totalTrackedSec = Math.max(1, activeSec + breakSec);
-          const workPct = Math.round((activeSec / totalTrackedSec) * 100);
+          const isRunning = tState === 'ACTIVE';
 
           return (
             <div
@@ -456,15 +467,20 @@ export function LiveCameraPage() {
                 </span>
               </div>
 
-              <div className="mt-2.5 flex items-end justify-between gap-3">
+              <div className="mt-3 flex items-end justify-between gap-3">
                 <div>
-                  <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                    Active Work Time
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        isRunning ? 'animate-pulse bg-emerald-500' : 'bg-slate-300'
+                      }`}
+                    />
+                    {isRunning ? 'Work Timer Running' : 'Work Timer Stopped'}
                   </div>
-                  <div className="text-2xl leading-tight text-slate-950">
+                  <div className="text-3xl leading-tight text-slate-950">
                     <LiveTimerDisplay
                       totals={w.activeTimer?.totals}
-                      isActive={tState === 'ACTIVE'}
+                      isActive={isRunning}
                     />
                   </div>
                 </div>
@@ -482,87 +498,15 @@ export function LiveCameraPage() {
                     }`}
                   >
                     <Activity className="h-3 w-3" />
-                    {liveTrack
-                      ? getFriendlyActivity(liveTrack.activity)
-                      : checkedIn
-                        ? 'Checked in (Off camera)'
-                        : 'Not started'}
+                    {liveTrack ? getFriendlyActivity(liveTrack.activity) : 'Off camera'}
                   </div>
                 </div>
               </div>
 
-              <div className="mt-2.5">
-                <div className="mb-1 flex justify-between text-[11px] text-slate-500">
-                  <span>Work vs Break ratio</span>
-                  <span>Break: {formatDuration(breakSec)}</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                  <div
-                    className={`h-full rounded-full ${
-                      tState === 'ACTIVE' ? 'bg-emerald-500' : 'bg-sky-500'
-                    }`}
-                    style={{ width: `${activeSec === 0 && breakSec === 0 ? 0 : workPct}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5">
-                <div className="flex flex-wrap gap-1.5">
-                  {(tState === 'NOT_STARTED' || tState === 'COMPLETED') && (
-                    <button
-                      type="button"
-                      disabled={directStartWorkMutation.isPending}
-                      onClick={() => directStartWorkMutation.mutate(w)}
-                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      <Play className="h-3 w-3" /> Start Work
-                    </button>
-                  )}
-                  {tState === 'ACTIVE' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          timerAction.mutate({
-                            path: 'break',
-                            workerId: w.id,
-                            reason: 'Authorised break',
-                          })
-                        }
-                        className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-700"
-                      >
-                        <Coffee className="h-3 w-3" /> Break
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => timerAction.mutate({ path: 'stop', workerId: w.id })}
-                        className="inline-flex items-center gap-1 rounded-md bg-slate-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
-                      >
-                        <Square className="h-3 w-3" /> End Work
-                      </button>
-                    </>
-                  )}
-                  {(tState === 'ON_BREAK' ||
-                    tState === 'PAUSED_INACTIVE' ||
-                    tState === 'IDLE_PENDING') && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => timerAction.mutate({ path: 'resume', workerId: w.id })}
-                        className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
-                      >
-                        <Play className="h-3 w-3" /> Resume Work
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => timerAction.mutate({ path: 'stop', workerId: w.id })}
-                        className="inline-flex items-center gap-1 rounded-md bg-slate-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
-                      >
-                        <Square className="h-3 w-3" /> End
-                      </button>
-                    </>
-                  )}
-                </div>
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
+                <span className="text-[11px] text-slate-500">
+                  {isRunning ? 'Auto-counting live work' : 'Starts automatically on work'}
+                </span>
 
                 <Link
                   to={`/workers/${w.id}`}
@@ -669,7 +613,7 @@ export function LiveCameraPage() {
                   }}
                   className="shrink-0 rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  {isLinked ? 'Re-link' : 'Assign & Start'}
+                  {isLinked ? 'Re-link' : 'Link Person'}
                 </button>
               </div>
             </div>
@@ -731,12 +675,12 @@ export function LiveCameraPage() {
         >
           <div>
             <div className="text-[11px] font-semibold text-slate-500 uppercase">
-              Auto-Paused &amp; Breaks
+              Stopped / Idle Timers
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-extrabold text-slate-950">{attentionCount}</span>
+              <span className="text-2xl font-extrabold text-slate-950">{idleAlertCount}</span>
               <span className="text-xs text-slate-600">
-                {idleAlertCount} paused/idle &bull; {onBreakCount} break
+                auto-paused when not working
               </span>
             </div>
           </div>
@@ -1078,7 +1022,7 @@ export function LiveCameraPage() {
                           ? `All (${workers.length})`
                           : tab === 'WORKING'
                             ? `Working (${activeWorkersCount})`
-                            : `Break/Idle (${attentionCount})`}
+                            : `Stopped / Idle (${attentionCount})`}
                       </button>
                     ))}
                   </div>
@@ -1170,7 +1114,7 @@ export function LiveCameraPage() {
                           }}
                           className="shrink-0 rounded-md bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                         >
-                          Assign &amp; Start
+                          Link Person
                         </button>
                       </div>
                     </div>

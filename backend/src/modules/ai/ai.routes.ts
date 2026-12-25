@@ -5,7 +5,7 @@ import { prisma } from '../../db/prisma.js';
 import { requireAiServiceAuth } from '../../middleware/auth.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import { emitScopedEvent } from '../../sockets/realtime.js';
-import { transitionWorkerTimer } from '../timers/timer.service.js';
+import { startWorkerSession, transitionWorkerTimer } from '../timers/timer.service.js';
 import { canAutoPauseForActivity } from '../timers/timer.state-machine.js';
 
 export const aiRouter = Router();
@@ -218,7 +218,36 @@ aiRouter.post('/events', requireAiServiceAuth, async (req, res) => {
       where: { workerId: resolvedWorker.id, endedAt: null },
     });
 
-    if (openSession) {
+    const isObservingStage = payload.evidence?.stage === 'observing';
+
+    if (!openSession && ACTIVE_WORK_EVENTS.has(payload.activity) && !isObservingStage) {
+      let checkedIn = await prisma.attendanceRecord.findFirst({
+        where: { workerId: resolvedWorker.id, status: 'CHECKED_IN', checkOutAt: null },
+      });
+      if (!checkedIn) {
+        const shiftId =
+          resolvedWorker.shiftId ??
+          (await prisma.shift.findFirst({ where: { factoryId: camera.factoryId } }))?.id;
+        if (shiftId) {
+          checkedIn = await prisma.attendanceRecord.create({
+            data: {
+              workerId: resolvedWorker.id,
+              shiftId,
+              checkInAt: observedAt,
+              status: 'CHECKED_IN',
+            },
+          });
+        }
+      }
+      if (checkedIn) {
+        await startWorkerSession({
+          workerId: resolvedWorker.id,
+          actorId: verifiedAssignment!.verifiedById,
+          reason: `Auto-started on active work (${payload.activity})`,
+          idempotencyKey: `ai-autostart:${payload.eventId}`,
+        });
+      }
+    } else if (openSession) {
       const policy = resolvedWorker.shift?.policy;
 
       if (payload.activity === 'UNKNOWN') {
@@ -345,7 +374,7 @@ aiRouter.post('/events', requireAiServiceAuth, async (req, res) => {
             workerId: resolvedWorker.id,
           });
         }
-      } else if (ACTIVE_WORK_EVENTS.has(payload.activity)) {
+      } else if (ACTIVE_WORK_EVENTS.has(payload.activity) && !isObservingStage) {
         if (openSession.status === 'IDLE_PENDING' || openSession.status === 'PAUSED_INACTIVE') {
           const wasPaused = openSession.status === 'PAUSED_INACTIVE';
           await transitionWorkerTimer({

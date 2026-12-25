@@ -35,7 +35,7 @@ class VisionPipeline:
             inactivity_validation_seconds=settings.inactivity_validation_seconds,
             resume_validation_seconds=settings.resume_validation_seconds,
         )
-        self.identity_store = IdentityAssociationStore(expiry_seconds=3.0)
+        self.identity_store = IdentityAssociationStore(expiry_seconds=2.0)
         self.publisher = BackendEventPublisher(
             backend_url=settings.backend_url,
             service_id=settings.ai_service_id,
@@ -127,11 +127,33 @@ class VisionPipeline:
                 )
             return self.status()
 
+    def _pause_active_verified_tracks(self, reason: str) -> None:
+        if not self.camera_id:
+            return
+        for entry in self.identity_store.snapshot().values():
+            if entry.get("identityStatus") == "VERIFIED" and entry.get("workerId"):
+                self.publisher.publish_activity_event(
+                    camera_id=self.camera_id,
+                    tracking_session_id=self.tracking_session_id,
+                    track_id=entry["trackId"],
+                    worker_id=entry["workerId"],
+                    identity_status="VERIFIED",
+                    activity="POSSIBLE_INACTIVITY",
+                    confidence=0.95,
+                    model_version=self.tracker.model_version,
+                    evidence={
+                        "reason": reason,
+                        "sustainedValidated": True,
+                    },
+                )
+
     def stop(self) -> dict:
         self._stop_event.set()
         if self._worker_thread and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=2.0)
         with self._lock:
+            self._pause_active_verified_tracks("camera_monitoring_stopped")
+            self.identity_store.clear()
             if self.camera is not None:
                 self.camera.close()
                 self.camera = None
@@ -183,6 +205,9 @@ class VisionPipeline:
 
             frame_obj = cam.read_frame()
             if frame_obj is None:
+                if cam_health.source_type == "DEMO_VIDEO" and not cam_health.online:
+                    self._pause_active_verified_tracks("demo_video_finished")
+                    self.identity_store.clear()
                 time.sleep(0.05)
                 continue
 

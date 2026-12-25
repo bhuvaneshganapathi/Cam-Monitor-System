@@ -63,8 +63,8 @@ class ActivityClassifier:
         avg_disp = sum(s.displacement_ratio for s in history) / len(history)
         avg_roi = sum(s.roi_motion_score for s in history) / len(history)
 
-        has_macro_movement = avg_disp >= 0.035
-        has_micro_movement = avg_roi >= 0.015
+        has_macro_movement = avg_disp >= 0.030
+        has_micro_movement = avg_roi >= 0.018
 
         if has_macro_movement:
             self._low_motion_since[track_id] = None

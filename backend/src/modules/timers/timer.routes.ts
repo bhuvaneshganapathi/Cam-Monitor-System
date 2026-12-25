@@ -150,3 +150,47 @@ timersRouter.post('/correct', requireAuth, requirePermission('timers:correct'), 
 
   res.json({ data: updated });
 });
+
+const pauseOffCameraSchema = z.object({
+  activeWorkerIdsOnCamera: z.array(z.string().uuid()),
+  reason: z.string().min(3).max(300).optional(),
+});
+
+timersRouter.post(
+  '/pause-off-camera',
+  requireAuth,
+  requirePermission('timers:manage'),
+  async (req, res) => {
+    const body = pauseOffCameraSchema.parse(req.body);
+    const activeSet = new Set(body.activeWorkerIdsOnCamera);
+
+    const openSessions = await prisma.workSession.findMany({
+      where: {
+        endedAt: null,
+        status: { in: ['ACTIVE', 'IDLE_PENDING'] },
+        ...(req.auth!.isSuperAdmin
+          ? {}
+          : { factoryId: { in: req.auth!.factoryIds } }),
+      },
+      include: { worker: true },
+    });
+
+    const pausedWorkerIds: string[] = [];
+    for (const s of openSessions) {
+      if (!activeSet.has(s.workerId)) {
+        await transitionWorkerTimer({
+          workerId: s.workerId,
+          toState: 'PAUSED_INACTIVE',
+          eventType: 'INACTIVITY_PAUSED',
+          actorId: req.auth!.userId,
+          reason: body.reason ?? 'Worker not actively working on camera',
+          requireReason: true,
+          ipAddress: req.ip ?? null,
+        });
+        pausedWorkerIds.push(s.workerId);
+      }
+    }
+
+    res.json({ data: { pausedCount: pausedWorkerIds.length, pausedWorkerIds } });
+  }
+);
